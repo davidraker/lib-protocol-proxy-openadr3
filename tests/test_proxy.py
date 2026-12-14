@@ -276,3 +276,59 @@ def test_core_conformance_checks_pass_for_the_launched_proxy():
     report = conformance.run(Manifest.load(MANIFEST), tls=True, timeout=30)
     assert report.ok, report.text()
     assert sum(1 for check in report.checks if check.passed and not check.skipped) >= 10, report.text()
+
+
+def test_launched_proxy_serves_a_vtn_and_a_ven_to_a_real_manager():
+    """End to end through the wire protocol: the proxy process launched from its manifest by the core's manager, a
+    VTN and a VEN registered in it under two remote ids, and the pushes routed back by remote id."""
+    conformance = pytest.importorskip('protocol_proxy.conformance')
+    import gevent
+    from protocol_proxy.ipc import ProtocolProxyMessage
+
+    vtn_remote, ven_remote = uuid4(), uuid4()
+    pushed = {vtn_remote: [], ven_remote: []}
+    with conformance.Session(Manifest.load(MANIFEST), {}, {}, timeout=30) as session:
+        for remote in pushed:
+            for method in ('RECEIVE_OBJECTS', 'RECEIVE_EVIDENCE'):
+                session.manager.register_callback(
+                    lambda ipc, headers, raw, remote=remote, method=method: pushed[remote].append(
+                        (method, json.loads(raw)['result'])), method, remote_id=remote)
+
+        def request(method: str, body: dict, remote) -> dict:
+            reply = session.manager.send(session.peer, ProtocolProxyMessage(
+                method_name=method, payload=json.dumps(body).encode('utf8'), response_expected=True, remote_id=remote))
+            return json.loads(reply.get(timeout=30))
+
+        def wait_for(condition) -> bool:
+            for _ in range(200):
+                if condition():
+                    return True
+                gevent.sleep(0.05)
+            return False
+
+        reply = request('REGISTER_REMOTE', {**VTN_REGISTRATION, 'evidence': True}, vtn_remote)
+        assert reply['error'] == {}, reply
+        url = reply['result']['url']
+        program = request('WRITE_RESOURCES', {'values': {'programs': {'programName': 'p'}}}, vtn_remote)['result']['programs']
+        reply = request('REGISTER_REMOTE', {'role': 'ven', 'vtn_url': url, 'client_id': 'ven-1', 'client_secret': 's3cret',
+                                            'ven_name': 'VEN-1', 'poll_interval': 0.1}, ven_remote)
+        assert reply['error'] == {} and reply['result']['programs'] == 1, reply
+        # The VEN's registration reached the VTN's caller, with evidence of the exchanges.
+        assert wait_for(lambda: any(method == 'RECEIVE_OBJECTS' and next(iter(values)).startswith('vens/')
+                                    for method, values in pushed[vtn_remote]))
+        assert any(method == 'RECEIVE_EVIDENCE' and values['operation'] == 'createVen' and values['status'] == 201
+                   for method, values in pushed[vtn_remote])
+        # An event written at the VTN reaches the VEN's caller.
+        event = request('WRITE_RESOURCES', {'values': {'events': event_for(program)}}, vtn_remote)['result']['events']
+        assert wait_for(lambda: ('RECEIVE_OBJECTS', {f"events/{event['id']}": {'operation': 'CREATE', 'object': event}})
+                        in pushed[ven_remote])
+        assert not any(method == 'RECEIVE_EVIDENCE' for method, _ in pushed[ven_remote])     # not asked for
+        # A report from the VEN's caller reaches the VTN's caller.
+        report = request('WRITE_RESOURCES', {'values': {'reports': {'eventID': event['id'], 'resources': []}}},
+                         ven_remote)['result']['reports']
+        assert wait_for(lambda: any(method == 'RECEIVE_OBJECTS' and f"reports/{report['id']}" in values
+                                    for method, values in pushed[vtn_remote]))
+        assert request('READ_RESOURCES', {'topics': ['reports']}, vtn_remote)['result']['reports'] == [report]
+        assert request('CLOSE_REMOTE', {}, ven_remote)['result'] == {'closed': True}
+        assert request('CLOSE_REMOTE', {}, vtn_remote)['result'] == {'closed': True}
+        assert session.exit_code() == 0
