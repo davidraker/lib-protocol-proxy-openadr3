@@ -40,8 +40,9 @@ class Record:
         ``createdDateTime``, ``modificationDateTime``, ``objectType`` and, where the schema has it, ``clientID``).
     :ivar raw: the JSON body exactly as a client sent it (before the VTN's own properties were added and whatever
         validation made of it); ``None`` for objects created through the local API.
-    :ivar problems: what validation found wrong with ``raw``. Empty for every object accepted in strict mode; in
-        lenient mode a non-empty list marks an object that was stored as received.
+    :ivar problems: what validation found wrong with ``raw``. In strict mode only deviations that are tolerated
+        appear here (an explicit ``null`` for a property that is not nullable); in lenient mode anything may, and
+        the object was then stored as received.
     """
     kind: str
     id: str

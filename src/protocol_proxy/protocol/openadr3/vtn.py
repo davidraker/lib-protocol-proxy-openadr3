@@ -215,6 +215,9 @@ class VTN:
 
     **Strict mode** refuses what the specification says to refuse: a body that is not a JSON object or lacks
     required properties or violates the schema is answered 400 with a ``problem``; so are invalid query parameters.
+    One deviation is tolerated in both modes, because the Definition ("Message validation") only requires rejecting
+    bodies that lack required fields and clients commonly do it: an explicit ``null`` for an optional property that
+    the schema does not mark nullable is reported as a problem and the property is taken as absent.
 
     **Lenient mode** exists for recording what a non-conforming client sends. The same checks run, but an invalid
     body is stored as received and answered as if accepted, and invalid query parameters are ignored. Every problem
@@ -511,7 +514,7 @@ class VTN:
         else:
             body.pop('objectType', None)
             model = _REQUEST_MODELS[kind]
-        instance, invalid = validate(model, body)
+        instance, invalid = validate(model, body, notes=problems)
         if invalid:
             problems.extend(invalid)
             if not lenient:

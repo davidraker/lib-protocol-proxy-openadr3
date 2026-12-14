@@ -191,12 +191,11 @@ async def test_names_are_unique_and_references_must_exist(vtn, api):
 
 
 async def test_bodies_that_are_refused(vtn, api, evidence):
-    for body in ({}, {'programName': ''}, {'programName': 'p', 'intervalPeriod': None},
-                 {'programName': 'p', 'targets': 'group-1'}):
+    for body in ({}, {'programName': ''}, {'programName': 'p', 'targets': 'group-1'},
+                 {'programName': 'p', 'intervalPeriod': {'duration': 'one hour'}}):
         status, problem = await api.post('/programs', body)
         assert status == 400 and is_problem(problem, 400), body
-    assert 'programName: Field required' in evidence.last(operation='createProgram').problems[0] \
-        or evidence.find(operation='createProgram')[0].problems == ['programName: Field required']
+    assert evidence.find(operation='createProgram')[0].problems == ['programName: Field required']
     status, problem = await api.call('POST', '/programs', data=b'{not json', headers={'Content-Type': 'application/json'})
     assert status == 400 and 'not JSON' in problem['detail']
     status, problem = await api.call('POST', '/programs', data=b'[1]', headers={'Content-Type': 'application/json'})
@@ -396,6 +395,26 @@ async def test_reports_belong_to_the_ven_that_posted_them(vtn, api):
 
 
 # ---- strict and lenient --------------------------------------------------------------------------------------------
+async def test_null_for_a_property_that_is_not_nullable_is_tolerated_and_reported(vtn, api, evidence):
+    """The Definition ("Message validation") requires rejecting bodies that lack required fields; an explicit null
+    where the YAML has no ``nullable`` is what several clients send for unset properties."""
+    sent = {'programName': 'p', 'intervalPeriod': None, 'targets': None,
+            'payloadDescriptors': [{'objectType': 'EVENT_PAYLOAD_DESCRIPTOR', 'payloadType': 'PRICE', 'units': None}]}
+    status, created = await api.post('/programs', sent)
+    assert status == 201 and 'intervalPeriod' not in created and created['targets'] is None
+    assert validate(models.Program, created)[1] == []
+    noted = ['programRequest.intervalPeriod: null is not allowed (the property is not nullable); taken as absent']
+    assert evidence.last(operation='createProgram').problems == noted
+    record = await vtn.get_record('program', created['id'])
+    assert record.problems == noted and record.raw == sent
+    status, event = await api.post('/events', {'programID': created['id'], 'duration': None, 'intervals': [
+        {'id': 0, 'intervalPeriod': {'start': '2030-01-01T00:00:00Z', 'duration': 'PT1H', 'randomizeStart': None},
+         'payloads': []}]})
+    assert status == 201 and 'duration' not in event and 'randomizeStart' not in event['intervals'][0]['intervalPeriod']
+    assert len(evidence.last(operation='createEvent').problems) == 2
+    assert (await api.post('/programs', {'programName': None}))[0] == 400       # a required property is another matter
+
+
 async def test_lenient_mode_stores_what_strict_mode_refuses(vtn, api, evidence):
     program = await vtn.create_program({'programName': 'p'})
     event = await vtn.create_event(event_for(program))

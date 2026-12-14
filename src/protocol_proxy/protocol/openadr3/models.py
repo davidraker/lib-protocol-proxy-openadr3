@@ -8,7 +8,8 @@ definition describes without aliases. The rules applied throughout:
 * Optional properties default to ``None`` and are left out of :meth:`Model.to_json` unless the sender set them, as the
   Definition allows ("a VTN may provide representations of an object that do not include optional properties that
   have their default value").
-* A property the schema does not mark ``nullable`` may be absent but not ``null``; an explicit ``null`` is reported.
+* A property the schema does not mark ``nullable`` may be absent but not ``null``; an explicit ``null`` is reported
+  (and, where :func:`validate` is asked to, tolerated as if the property were absent).
 * Properties the schema does not describe are kept (``extra='allow'``): the Definition ("Message validation") lets a
   VTN ignore them, and keeping them lets privately agreed extensions pass through unchanged.
 * ``dateTime`` and ``duration`` stay text, exactly as received; :func:`parse_datetime` and :func:`parse_duration`
@@ -26,7 +27,7 @@ from enum import Enum
 from typing import Annotated, Any, ClassVar, Literal, Optional, Union
 
 from pydantic import (AfterValidator, BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr,
-                      ValidationError, model_validator)
+                      ValidationError, ValidationInfo, model_validator)
 
 __all__ = [
     'AuthError', 'AuthServerInfo', 'BlResourceRequest', 'BlVenRequest', 'ClientCredentialRequest',
@@ -152,11 +153,17 @@ class Model(BaseModel):
 
     @model_validator(mode='before')
     @classmethod
-    def _no_null_where_not_nullable(cls, data: Any) -> Any:
+    def _no_null_where_not_nullable(cls, data: Any, info: ValidationInfo) -> Any:
         if isinstance(data, dict):
             nulls = sorted(name for name in cls.NOT_NULLABLE if name in data and data[name] is None)
             if nulls:
-                raise ValueError(f"null is not allowed for {', '.join(nulls)}")
+                notes = info.context.get('notes') if isinstance(info.context, dict) else None
+                if notes is None:
+                    raise ValueError(f"null is not allowed for {', '.join(nulls)}")
+                schema = cls.__name__[0].lower() + cls.__name__[1:]
+                notes.extend(f'{schema}.{name}: null is not allowed (the property is not nullable); taken as absent'
+                             for name in nulls)
+                return {name: value for name, value in data.items() if name not in nulls}
         return data
 
     def to_json(self) -> dict:
@@ -522,14 +529,19 @@ SCHEMAS: dict[str, Any] = {
 }
 
 
-def validate(model: type[Model], data: Any) -> tuple[Optional[Model], list[str]]:
+def validate(model: type[Model], data: Any, notes: Optional[list[str]] = None) -> tuple[Optional[Model], list[str]]:
     """Check a decoded JSON value against ``model``.
 
     Returns ``(instance, [])`` when it conforms and ``(None, problems)`` when it does not; each problem is one line,
     ``<location>: <what is wrong>``, with the location written as a dotted path into the JSON (``intervals.0.id``).
+
+    An explicit ``null`` for an optional property the schema does not mark ``nullable`` is a problem like any other,
+    unless a ``notes`` list is given: then it is added to ``notes`` (naming the schema and property), the property
+    is taken as absent, and validation carries on. The VTN uses this to accept, and still report, what several
+    clients send for every property they leave unset.
     """
     try:
-        return model.model_validate(data), []
+        return model.model_validate(data, context=None if notes is None else {'notes': notes}), []
     except ValidationError as error:
         problems = []
         for item in error.errors(include_url=False):
