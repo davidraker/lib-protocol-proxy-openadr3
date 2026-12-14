@@ -26,7 +26,7 @@ import aiohttp
 from aiohttp import web
 
 from . import models
-from ._http import TransportError, client_ssl, send
+from ._http import TransportError, client_ssl, new_session, send
 from .evidence import EvidenceListener, Exchange, emit, peer_address, pick_headers, tls_facts
 from .models import validate
 
@@ -140,7 +140,6 @@ class VEN:
         self._token_lock = asyncio.Lock()
         self._webhook_token = secrets.token_urlsafe(24)
         self._session: Optional[aiohttp.ClientSession] = None
-        self._tls_cache: dict[str, Any] = {}
         self._poller: Optional[asyncio.Task] = None
         self._runner: Optional[web.AppRunner] = None
 
@@ -150,7 +149,7 @@ class VEN:
         once and begin polling. An error in any of these steps is raised after the VEN has been stopped again."""
         if self._session is not None:
             return
-        self._session = aiohttp.ClientSession()
+        self._session = new_session()
         try:
             if self.client_id is not None and self.client_secret is not None:
                 await self.token()
@@ -245,7 +244,7 @@ class VEN:
             raise RuntimeError('The VEN is not started.')
         return await send(self._session, method, url, role='ven', headers=headers, body=body, evidence=self.evidence,
                           client_id=self.client_id, operation=operation, timeout=self.request_timeout,
-                          ssl_option=self.ssl_option, tls_cache=self._tls_cache)
+                          ssl_option=self.ssl_option)
 
     @staticmethod
     def _decoded(status: int, body: bytes, model: Any = None) -> tuple[Any, list[str]]:
@@ -444,8 +443,7 @@ class VEN:
             del cache[item['id']]
             effective = 'DELETE'
         else:
-            stamp = item.get('modificationDateTime')
-            if known is not None and (known == item or (stamp is not None and known.get('modificationDateTime') == stamp)):
+            if known == item:
                 return
             cache[item['id']] = item
             effective = 'CREATE' if known is None else 'UPDATE'

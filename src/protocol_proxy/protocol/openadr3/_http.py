@@ -14,6 +14,30 @@ from .evidence import EvidenceListener, Exchange, TlsFacts, emit, peer_address, 
 SslOption = Union[ssl.SSLContext, bool, None]
 
 
+class _RecordingConnector(aiohttp.TCPConnector):
+    """A connector that notes the peer address and TLS facts of the connection each request is given. A response
+    that is complete when its headers arrive has already released its connection, so the facts cannot be read from
+    the response afterwards."""
+
+    def __init__(self, *args: Any, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        self.facts: dict[tuple[Optional[str], Optional[int]], tuple[Optional[TlsFacts], Optional[str]]] = {}
+
+    async def connect(self, req, traces, timeout):
+        connection = await super().connect(req, traces, timeout)
+        try:
+            self.facts[(req.url.host, req.url.port)] = (tls_facts(connection.transport),
+                                                        peer_address(connection.transport))
+        except Exception:       # evidence is best effort; the request itself must go on
+            pass
+        return connection
+
+
+def new_session() -> aiohttp.ClientSession:
+    """A client session whose connections report their TLS facts to :func:`send`."""
+    return aiohttp.ClientSession(connector=_RecordingConnector())
+
+
 class TransportError(Exception):
     """An outbound request got no HTTP response (refused, timed out, TLS failure...)."""
 
@@ -37,8 +61,7 @@ def client_ssl(ca_path: Optional[str] = None, verify: bool = True, cert_path: Op
 async def send(session: aiohttp.ClientSession, method: str, url: str, *, role: str,
                headers: Optional[Mapping[str, str]] = None, body: Optional[bytes] = None,
                evidence: Optional[EvidenceListener] = None, client_id: Optional[str] = None,
-               operation: Optional[str] = None, timeout: float = 30.0, ssl_option: SslOption = None,
-               tls_cache: Optional[dict[str, Any]] = None) -> tuple[int, Mapping[str, str], bytes, Optional[Exchange]]:
+               operation: Optional[str] = None, timeout: float = 30.0, ssl_option: SslOption = None) -> tuple[int, Mapping[str, str], bytes, Optional[Exchange]]:
     """Make one request without following redirects and return ``(status, headers, body, exchange)``.
 
     The exchange (``None`` when there is no listener) has not been emitted yet: the caller adds the problems it finds
@@ -59,15 +82,12 @@ async def send(session: aiohttp.ClientSession, method: str, url: str, *, role: s
         async with session.request(method, url, headers=headers, data=body, allow_redirects=False,
                                    timeout=aiohttp.ClientTimeout(total=timeout), **kwargs) as response:
             if exchange is not None:
-                transport = response.connection.transport if response.connection is not None else None
-                facts: Optional[TlsFacts] = tls_facts(transport)
-                peer = peer_address(transport)
-                if tls_cache is not None:       # a kept-alive connection may already be released: reuse its facts
-                    if transport is not None:
-                        tls_cache[parts.netloc] = (facts, peer)
-                    else:
-                        facts, peer = tls_cache.get(parts.netloc, (None, None))
-                exchange.tls, exchange.peer = facts, peer
+                noted = getattr(session.connector, 'facts', None)
+                if noted is not None:
+                    exchange.tls, exchange.peer = noted.get((response.url.host, response.url.port), (None, None))
+                elif response.connection is not None:
+                    exchange.tls = tls_facts(response.connection.transport)
+                    exchange.peer = peer_address(response.connection.transport)
             content = await response.read()
             if exchange is not None:
                 exchange.status = response.status

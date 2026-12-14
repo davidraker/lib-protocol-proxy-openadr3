@@ -22,7 +22,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import aiohttp
 
-from ._http import SslOption, TransportError, send
+from ._http import SslOption, TransportError, new_session, send
 from .evidence import EvidenceListener, emit
 
 __all__ = ['TargetView', 'WebhookNotifier', 'targets_of']
@@ -119,13 +119,12 @@ class WebhookNotifier:
         self._queues: dict[str, asyncio.Queue] = {}
         self._workers: dict[str, asyncio.Task] = {}
         self._session: Optional[aiohttp.ClientSession] = None
-        self._tls_cache: dict[str, Any] = {}
         self._stopping = False
 
     async def start(self) -> None:
         self._stopping = False
         if self._session is None:
-            self._session = aiohttp.ClientSession()
+            self._session = new_session()
 
     async def stop(self) -> None:
         """Cancel what is queued and close the HTTP session."""
@@ -155,8 +154,7 @@ class WebhookNotifier:
         try:
             status, _, body, exchange = await send(
                 self._session, 'GET', _with_echo(url, value), role='vtn', evidence=self.evidence,
-                operation='webhookChallenge', timeout=self.timeout, ssl_option=self.ssl_option,
-                tls_cache=self._tls_cache)
+                operation='webhookChallenge', timeout=self.timeout, ssl_option=self.ssl_option)
         except TransportError as e:
             return str(e)
         problem = None
@@ -211,8 +209,7 @@ class WebhookNotifier:
             try:
                 status, _, _, exchange = await send(
                     self._session, 'POST', url, role='vtn', headers=headers, body=body, evidence=self.evidence,
-                    operation='webhookNotification', timeout=self.timeout, ssl_option=self.ssl_option,
-                    tls_cache=self._tls_cache)
+                    operation='webhookNotification', timeout=self.timeout, ssl_option=self.ssl_option)
                 if exchange is not None:
                     if not 200 <= status < 300:
                         exchange.problems.append(f'the callback URL answered the notification with status {status}')
