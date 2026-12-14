@@ -1,0 +1,45 @@
+[build-system]
+requires = ["poetry-core>=2.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry]
+name = "protocol-proxy-openadr3"
+version = "0.1.0"
+description = "An OpenADR 3.1.0 protocol library with VTN and VEN roles, and a Protocol Proxy that hosts them."
+authors = ["The VOLTTRON Development Team <volttron@pnnl.gov>"]
+license = "Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/davidraker/lib-protocol-proxy-openadr3"
+homepage = "https://github.com/davidraker/lib-protocol-proxy-openadr3"
+keywords = []
+packages = [ { include = "protocol_proxy", from = "src" } ]
+
+[tool.poetry.plugins."protocol_proxy.manifests"]
+openadr3 = "protocol_proxy.protocol.openadr3:proxy.toml"
+
+[tool.poetry.dependencies]
+python = ">=3.10,<4.0"
+aiohttp = ">=3.9"
+pydantic = ">=2.5"
+protocol-proxy = { version = ">=2.0.0rc3", optional = true }
+
+[tool.poetry.extras]
+proxy = ["protocol-proxy"]
+
+[tool.poetry.group.dev.dependencies]
+pytest = ">=7.0"
+pytest-asyncio = ">=0.23"
+pyyaml = ">=6.0"
+cryptography = ">=42"
+
+[tool.isort]
+profile = "black"
+
+[tool.yapf]
+based_on_style = "pep8"
+spaces_before_comment = 4
+column_limit = 120
+split_before_logical_operator = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
