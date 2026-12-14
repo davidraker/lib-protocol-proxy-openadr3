@@ -347,8 +347,8 @@ async def test_tls_between_ven_and_vtn_including_the_webhook(tmp_path):
                 assert exchange.tls is not None and exchange.tls.version in ('TLSv1.2', 'TLSv1.3'), exchange.operation
             outbound = ven_evidence.last(operation='fetchToken')
             import hashlib
-            der = ssl.PEM_cert_to_DER_cert(open(certificate).read())
-            assert outbound.tls.peer_certificate_sha256 == hashlib.sha256(der).hexdigest()
+            binary = ssl.PEM_cert_to_DER_cert(open(certificate).read())
+            assert outbound.tls.peer_certificate_sha256 == hashlib.sha256(binary).hexdigest()
         finally:
             await ven.stop()
     finally:

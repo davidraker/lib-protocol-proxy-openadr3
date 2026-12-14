@@ -600,7 +600,7 @@ class VTN:
             if refusal is not None:
                 found(403, f'callbackUrl {url} is not allowed: {refusal}.', always=True)
             if self.verify_callbacks:
-                failure = await self.notifier.challenge(url)
+                failure = await self.notifier.challenge(url, data.get('clientID'))
                 if failure is not None:
                     found(400, f'callbackUrl {url} failed verification: {failure}.')
 
@@ -672,7 +672,8 @@ class VTN:
             if targets_of(data):
                 notification['targets'] = targets_of(data)
             for item in wanted:
-                self.notifier.enqueue(item['callbackUrl'], item.get('bearerToken'), notification)
+                self.notifier.enqueue(item['callbackUrl'], item.get('bearerToken'), notification,
+                                      subscriber.client_id)
 
     async def _program_of(self, kind: str, data: dict) -> Optional[str]:
         """The program an object belongs to, for a subscription's ``programID``; ``None`` when it has none."""

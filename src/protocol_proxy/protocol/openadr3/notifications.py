@@ -144,7 +144,7 @@ class WebhookNotifier:
         while self._workers:
             await asyncio.gather(*list(self._workers.values()), return_exceptions=True)
 
-    async def challenge(self, url: str) -> Optional[str]:
+    async def challenge(self, url: str, client_id: Optional[str] = None) -> Optional[str]:
         """Verify that a callback URL is active and belongs to the requester (Definition, "Webhooks"): ``GET`` it
         with a random ``echo`` query parameter and expect 200 with that value in the body. Returns ``None`` when the
         URL passed, else why it did not."""
@@ -154,7 +154,7 @@ class WebhookNotifier:
         try:
             status, _, body, exchange = await send(
                 self._session, 'GET', _with_echo(url, value), role='vtn', evidence=self.evidence,
-                operation='webhookChallenge', timeout=self.timeout, ssl_option=self.ssl_option)
+                client_id=client_id, operation='webhookChallenge', timeout=self.timeout, ssl_option=self.ssl_option)
         except TransportError as e:
             return str(e)
         problem = None
@@ -168,12 +168,14 @@ class WebhookNotifier:
             await emit(self.evidence, exchange)
         return problem
 
-    def enqueue(self, url: str, bearer_token: Optional[str], notification: dict[str, Any]) -> None:
-        """Queue a notification for a callback URL and return at once."""
+    def enqueue(self, url: str, bearer_token: Optional[str], notification: dict[str, Any],
+                client_id: Optional[str] = None) -> None:
+        """Queue a notification for a callback URL and return at once. ``client_id`` is the subscriber, recorded
+        in the evidence of the delivery."""
         if self._stopping:
             return
         queue = self._queues.setdefault(url, asyncio.Queue())
-        queue.put_nowait((bearer_token, json.dumps(notification).encode('utf8')))
+        queue.put_nowait((bearer_token, json.dumps(notification).encode('utf8'), client_id))
         if url not in self._workers:
             self._workers[url] = asyncio.get_running_loop().create_task(self._deliver_all(url, queue))
 
@@ -182,8 +184,8 @@ class WebhookNotifier:
             if self._session is None:
                 await self.start()
             while not queue.empty():
-                bearer_token, body = queue.get_nowait()
-                if await self._deliver(url, bearer_token, body):
+                bearer_token, body, client_id = queue.get_nowait()
+                if await self._deliver(url, bearer_token, body, client_id):
                     self.delivered += 1
                     self._failures.pop(url, None)
                     self.broken.discard(url)
@@ -200,7 +202,7 @@ class WebhookNotifier:
                 if queue.empty():
                     self._queues.pop(url, None)
 
-    async def _deliver(self, url: str, bearer_token: Optional[str], body: bytes) -> bool:
+    async def _deliver(self, url: str, bearer_token: Optional[str], body: bytes, client_id: Optional[str]) -> bool:
         headers = {'Content-Type': 'application/json'}
         if bearer_token:
             headers['Authorization'] = f'Bearer {bearer_token}'
@@ -209,7 +211,7 @@ class WebhookNotifier:
             try:
                 status, _, _, exchange = await send(
                     self._session, 'POST', url, role='vtn', headers=headers, body=body, evidence=self.evidence,
-                    operation='webhookNotification', timeout=self.timeout, ssl_option=self.ssl_option)
+                    client_id=client_id, operation='webhookNotification', timeout=self.timeout, ssl_option=self.ssl_option)
                 if exchange is not None:
                     if not 200 <= status < 300:
                         exchange.problems.append(f'the callback URL answered the notification with status {status}')

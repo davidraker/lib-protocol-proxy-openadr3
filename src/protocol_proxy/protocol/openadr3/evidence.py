@@ -33,7 +33,7 @@ class TlsFacts:
 
     :ivar version: the protocol version (``TLSv1.3``).
     :ivar cipher: the cipher suite name.
-    :ivar peer_certificate_sha256: hex SHA-256 fingerprint of the certificate the peer presented (its DER form), or
+    :ivar peer_certificate_sha256: hex SHA-256 fingerprint of the certificate the peer presented (in its binary encoding), or
         ``None`` when it presented none (a client without a certificate) or it is not available.
     """
     version: Optional[str] = None
@@ -56,8 +56,9 @@ class Exchange:
     :ivar response_headers: the response's headers of interest.
     :ivar request_body: the request body as raw bytes.
     :ivar response_body: the response body as raw bytes.
-    :ivar client_id: the authenticated client the request was made as (inbound: resolved from the bearer token or
-        the token request; outbound: the client ID the caller is configured with), if any.
+    :ivar client_id: the authenticated client concerned, if any. Inbound to a VTN: resolved from the bearer token
+        (or named in the token request). Outbound from a VEN: the client ID it is configured with. Outbound from a
+        VTN: the client whose subscription the notification or challenge belongs to.
     :ivar peer: the other side's address, ``host:port``.
     :ivar tls: the TLS facts, or ``None`` over plain HTTP.
     :ivar started: when the request was received (inbound) or sent (outbound), UTC.

@@ -8,6 +8,7 @@ the format to the VTN). Client secrets are kept as salted scrypt hashes.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import secrets
@@ -97,9 +98,10 @@ class Authenticator:
         if unknown:
             raise ValueError(f'Unknown scopes: {", ".join(unknown)}.')
         salt = secrets.token_bytes(16)
+        hashed = await asyncio.to_thread(hash_secret, client_secret, salt)      # scrypt is slow by design
         await self.store.put(Record(kind='client', id=client_id, data={
             'clientID': client_id, 'role': role, 'scopes': sorted(granted), 'salt': salt.hex(),
-            'secretHash': hash_secret(client_secret, salt)}))
+            'secretHash': hashed}))
         return Client(client_id, role, granted)
 
     async def remove_client(self, client_id: str) -> bool:
@@ -121,7 +123,7 @@ class Authenticator:
         if record is None:
             return None
         try:
-            expected = hash_secret(client_secret, bytes.fromhex(record.data['salt']))
+            expected = await asyncio.to_thread(hash_secret, client_secret, bytes.fromhex(record.data['salt']))
         except (KeyError, ValueError):
             return None
         if not hmac.compare_digest(expected, str(record.data.get('secretHash'))):
@@ -134,8 +136,12 @@ class Authenticator:
         Returns ``(token, expires_in, scopes)``.
         """
         granted = sorted(client.scopes if scopes is None else set(scopes) & client.scopes)
+        now = self.clock()
+        for record in await self.store.list('token', {'clientID': client.client_id}):     # drop its expired tokens
+            if float(record.data.get('expires', 0)) <= now:
+                await self.store.delete('token', record.id)
         token = secrets.token_urlsafe(32)
-        expires = self.clock() + self.token_lifetime
+        expires = now + self.token_lifetime
         await self.store.put(Record(kind='token', id=token_digest(token), data={
             'clientID': client.client_id, 'scopes': granted, 'expires': expires}))
         return token, int(self.token_lifetime), granted

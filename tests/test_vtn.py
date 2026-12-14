@@ -86,6 +86,14 @@ async def test_requests_need_a_valid_unexpired_token(evidence):
         status, body = await api.get('/programs', 'ven')
         assert status == 401 and 'expired' in body['detail']
         assert await vtn.store.list('token') == []          # the expired token was removed when it was met
+        for _ in range(3):
+            api.tokens.clear()
+            await api.token('ven')
+            now[0] += timedelta(seconds=601)
+        await api.token('bl')
+        api.tokens.pop('ven')
+        await api.token('ven')
+        assert len(await vtn.store.list('token')) == 2      # a client's expired tokens go when it gets a new one
 
 
 async def test_external_token_endpoint_and_anonymous_vens():
@@ -555,8 +563,8 @@ async def test_tls_listener_and_tls_facts_in_evidence(tmp_path, evidence):
         async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=context)) as session:
             assert (await Api(vtn, session).get('/programs'))[0] == 200
         import hashlib
-        der = ssl.PEM_cert_to_DER_cert(open(client_certificate).read())
-        assert evidence.last(operation='searchAllPrograms').tls.peer_certificate_sha256 == hashlib.sha256(der).hexdigest()
+        binary = ssl.PEM_cert_to_DER_cert(open(client_certificate).read())
+        assert evidence.last(operation='searchAllPrograms').tls.peer_certificate_sha256 == hashlib.sha256(binary).hexdigest()
         old = ssl.create_default_context(cafile=certificate)
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', DeprecationWarning)
@@ -668,6 +676,7 @@ async def test_notifications_reach_subscribers_that_may_see_the_object(vtn, api,
         deliveries = evidence.find(operation='webhookNotification')
         assert len(deliveries) == 12 and all(d.direction == 'outbound' and d.status == 200 for d in deliveries)
         assert deliveries[0].request_headers['Authorization'] == 'Bearer callback-secret'
+        assert {d.client_id for d in deliveries} == {'ven-client', 'other-ven', 'bl-client'}
         assert vtn.notifier.delivered == 12 and vtn.notifier.dropped == 0
     finally:
         for sink in (ven_sink, other_sink, bl_sink):
