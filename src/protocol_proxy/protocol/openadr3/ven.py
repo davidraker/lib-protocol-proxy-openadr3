@@ -523,8 +523,8 @@ class VEN:
                 response = web.Response(status=400)
         if self.evidence is not None:
             await emit(self.evidence, Exchange(
-                role='ven', direction='inbound', method=request.method, url=str(request.url), path=request.path,
-                query=request.query_string, status=response.status, request_headers=pick_headers(request.headers),
+                role='ven', direction='inbound', method=request.method, url=str(request.url),
+                path=request.raw_path.partition('?')[0], query=request.raw_path.partition('?')[2], status=response.status, request_headers=pick_headers(request.headers),
                 response_headers=pick_headers(response.headers), request_body=raw,
                 response_body=response.body if isinstance(response.body, (bytes, bytearray)) else b'',
                 peer=peer_address(request.transport), tls=tls_facts(request.transport), started=started,

@@ -17,7 +17,7 @@ import json
 import logging
 import secrets
 from dataclasses import dataclass
-from typing import Any, Iterable, Optional, Sequence
+from typing import Any, Optional, Sequence
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import aiohttp
@@ -25,9 +25,16 @@ import aiohttp
 from ._http import SslOption, TransportError, send
 from .evidence import EvidenceListener, emit
 
-__all__ = ['TargetView', 'WebhookNotifier']
+__all__ = ['TargetView', 'WebhookNotifier', 'targets_of']
 
 _log = logging.getLogger(__name__)
+
+
+def targets_of(data: Any) -> list[str]:
+    """The ``targets`` of an object as a list of strings; empty when it has none or (an object stored in lenient
+    mode) they are not a list."""
+    targets = data.get('targets') if isinstance(data, dict) else data
+    return [target for target in targets if isinstance(target, str)] if isinstance(targets, (list, tuple)) else []
 
 
 @dataclass(frozen=True)
@@ -63,8 +70,9 @@ class TargetView:
         requested = frozenset(self.requested)
         return requested & self.granted if self.restricted else requested
 
-    def admits(self, targets: Optional[Iterable[str]]) -> bool:
-        carried = set(targets or ())
+    def admits(self, targets: Any) -> bool:
+        """Whether an object carrying ``targets`` (its ``targets`` property, whatever it holds) is admitted."""
+        carried = set(targets_of(targets))
         effective = self.effective()
         if self.requested is None:
             return not self.restricted or not carried or bool(carried & effective)
@@ -72,10 +80,10 @@ class TargetView:
 
     def shown(self, data: dict[str, Any]) -> dict[str, Any]:
         """``data`` with the targets this reader may not learn removed (a copy when anything changes)."""
-        if not self.restricted or not data.get('targets'):
+        if not self.restricted or not targets_of(data):
             return data
         effective = self.effective()
-        return {**data, 'targets': [target for target in data['targets'] if target in effective]}
+        return {**data, 'targets': [target for target in targets_of(data) if target in effective]}
 
 
 def _with_echo(url: str, value: str) -> str:

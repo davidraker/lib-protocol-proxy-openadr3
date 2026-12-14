@@ -44,7 +44,7 @@ from ._http import SslOption
 from .auth import Authenticator, Client, SCOPES, has_scope
 from .evidence import EvidenceListener, Exchange, emit, peer_address, pick_headers, tls_facts
 from .models import METADATA_FIELDS, format_datetime, validate
-from .notifications import TargetView, WebhookNotifier
+from .notifications import TargetView, WebhookNotifier, targets_of
 from .store import MemoryStore, OBJECT_KINDS, Record, Store
 from .timing import event_is_active
 
@@ -460,9 +460,7 @@ class VTN:
         if client.client_id is not None:
             for kind in ('ven', 'resource'):
                 for record in await self.store.list(kind, {'clientID': client.client_id}):
-                    targets = record.data.get('targets')
-                    if isinstance(targets, list):
-                        granted.update(target for target in targets if isinstance(target, str))
+                    granted.update(targets_of(record.data))
         return TargetView(restricted=True, granted=frozenset(granted), requested=requested)
 
     async def _visible(self, kind: str, record: Record, client: Client) -> bool:
@@ -655,8 +653,7 @@ class VTN:
             subscriber = await self.auth.client(subscription.data.get('clientID'))
             if subscriber is None:
                 continue
-            targets = subscription.data.get('targets')
-            requested = [target for target in targets if isinstance(target, str)] if isinstance(targets, list) else None
+            requested = targets_of(subscription.data) or None
             view = await self._target_view(subscriber, requested)
             data = change.data
             if change.kind in ('program', 'event'):
@@ -666,11 +663,11 @@ class VTN:
             else:
                 if not subscriber.is_bl and data.get('clientID') != subscriber.client_id:
                     continue
-                if requested and not set(requested) <= set(data.get('targets') or ()):
+                if requested and not set(requested) <= set(targets_of(data)):
                     continue
             notification = {'objectType': object_type, 'operation': change.operation, 'object': data}
-            if data.get('targets'):
-                notification['targets'] = data['targets']
+            if targets_of(data):
+                notification['targets'] = targets_of(data)
             for item in wanted:
                 self.notifier.enqueue(item['callbackUrl'], item.get('bearerToken'), notification)
 
@@ -717,8 +714,8 @@ class VTN:
             response = self._problem(500, f'{type(e).__name__}: {e}')
         if self.evidence is not None:
             await emit(self.evidence, Exchange(
-                role='vtn', direction='inbound', method=request.method, url=str(request.url), path=request.path,
-                query=request.query_string, status=response.status, request_headers=pick_headers(request.headers),
+                role='vtn', direction='inbound', method=request.method, url=str(request.url),
+                path=request.raw_path.partition('?')[0], query=request.raw_path.partition('?')[2], status=response.status, request_headers=pick_headers(request.headers),
                 response_headers=pick_headers(response.headers), request_body=raw,
                 response_body=response.body if isinstance(response.body, (bytes, bytearray)) else b'',
                 client_id=call.client_id, peer=peer_address(request.transport), tls=tls_facts(request.transport),
@@ -946,7 +943,7 @@ class VTN:
             objects = query.get('objects')
             for record in records:
                 data = record.data
-                if targets and not targets <= set(data.get('targets') or ()):
+                if targets and not targets <= set(targets_of(data)):
                     continue
                 if objects and not self._subscribes_to(data, objects):
                     continue
